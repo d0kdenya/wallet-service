@@ -1,4 +1,5 @@
 import { Field, Int, ObjectType } from '@nestjs/graphql';
+import { TransactionModel } from './transaction.model.js';
 
 @ObjectType('Account')
 export class AccountModel {
@@ -7,4 +8,13 @@ export class AccountModel {
 
   @Field(() => String)
   currency!: string;
+
+  @Field(() => String)
+  balance!: string;
+
+  @Field(() => String)
+  available!: string;
+
+  @Field(() => [TransactionModel])
+  transactions!: TransactionModel[];
 }
