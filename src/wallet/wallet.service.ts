@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -14,6 +15,8 @@ import { LockedAccount } from './types/locked-account.type.js';
 import { toTransactionModel } from '../common/mappers/transaction.mapper.js';
 import { TransferInput } from './inputs/transfer.input.js';
 import { WithdrawInput } from './inputs/withdraw.input.js';
+import { WalletOperation } from '../accounts/types/wallet-operation.type.js';
+import { validateIdempotencyKey } from '../common/validators/idempotency-key.validator.js';
 
 @Injectable()
 export class WalletService {
@@ -25,55 +28,23 @@ export class WalletService {
   async deposit(input: DepositInput): Promise<TransactionModel> {
     validateAccountId(input.accountId);
 
-    const amount = parseAmount(input.amount);
-
-    return this.prisma.$transaction(
-      async (t) => {
-        await this.lockAccounts(t, [input.accountId]);
-
-        const transaction = await t.transaction.create({
-          data: {
-            accountFromId: null,
-            accountToId: input.accountId,
-            amount,
-            status: TransactionStatus.COMPLETED,
-          },
-        });
-
-        return toTransactionModel(transaction);
-      },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-      },
-    );
+    return this.executeOperation({
+      accountFromId: null,
+      accountToId: input.accountId,
+      amount: parseAmount(input.amount),
+      idempotencyKey: validateIdempotencyKey(input.idempotencyKey),
+    });
   }
 
   async withdraw(input: WithdrawInput): Promise<TransactionModel> {
     validateAccountId(input.accountId);
 
-    const amount = parseAmount(input.amount);
-
-    return this.prisma.$transaction(
-      async (t) => {
-        await this.lockAccounts(t, [input.accountId]);
-
-        await this.ensureSufficientFunds(t, input.accountId, amount);
-
-        const transaction = await t.transaction.create({
-          data: {
-            accountFromId: input.accountId,
-            accountToId: null,
-            amount,
-            status: TransactionStatus.COMPLETED,
-          },
-        });
-
-        return toTransactionModel(transaction);
-      },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-      },
-    );
+    return this.executeOperation({
+      accountFromId: input.accountId,
+      accountToId: null,
+      amount: parseAmount(input.amount),
+      idempotencyKey: validateIdempotencyKey(input.idempotencyKey),
+    });
   }
 
   async transfer(input: TransferInput): Promise<TransactionModel> {
@@ -86,36 +57,66 @@ export class WalletService {
       );
     }
 
-    const amount = parseAmount(input.amount);
+    return this.executeOperation({
+      accountFromId: input.accountFromId,
+      accountToId: input.accountToId,
+      amount: parseAmount(input.amount),
+      idempotencyKey: validateIdempotencyKey(input.idempotencyKey),
+    });
+  }
 
+  private async executeOperation(
+    operation: WalletOperation,
+  ): Promise<TransactionModel> {
     return this.prisma.$transaction(
-      async (t) => {
-        const accounts = await this.lockAccounts(t, [
-          input.accountFromId,
-          input.accountToId,
-        ]);
+      async (t): Promise<TransactionModel> => {
+        if (operation.idempotencyKey !== null) {
+          const existing = await this.findExistingTransaction(t, operation);
 
-        const accountFrom = accounts.get(input.accountFromId);
-
-        const accountTo = accounts.get(input.accountToId);
-
-        if (!accountFrom || !accountTo) {
-          throw new NotFoundException('Account not found!');
+          if (existing !== null) {
+            return existing;
+          }
         }
 
-        if (accountFrom.currency !== accountTo.currency) {
-          throw new BadRequestException(
-            'Accounts must have the same currency!',
+        const accountIds = [
+          operation.accountFromId,
+          operation.accountToId,
+        ].filter((id): id is number => id !== null);
+
+        const accounts = await this.lockAccounts(t, accountIds);
+
+        if (
+          operation.accountFromId !== null &&
+          operation.accountToId !== null
+        ) {
+          const accountFrom = accounts.get(operation.accountFromId);
+          const accountTo = accounts.get(operation.accountToId);
+
+          if (!accountFrom || !accountTo) {
+            throw new NotFoundException('Account not found!');
+          }
+
+          if (accountFrom.currency !== accountTo.currency) {
+            throw new BadRequestException(
+              'Accounts must have the same currency!',
+            );
+          }
+        }
+
+        if (operation.accountFromId !== null) {
+          await this.ensureSufficientFunds(
+            t,
+            operation.accountFromId,
+            operation.amount,
           );
         }
 
-        await this.ensureSufficientFunds(t, input.accountFromId, amount);
-
         const transaction = await t.transaction.create({
           data: {
-            accountFromId: input.accountFromId,
-            accountToId: input.accountToId,
-            amount,
+            accountFromId: operation.accountFromId,
+            accountToId: operation.accountToId,
+            amount: operation.amount,
+            idempotencyKey: operation.idempotencyKey,
             status: TransactionStatus.COMPLETED,
           },
         });
@@ -126,6 +127,51 @@ export class WalletService {
         isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
+  }
+
+  private async findExistingTransaction(
+    t: Prisma.TransactionClient,
+    operation: WalletOperation,
+  ): Promise<TransactionModel | null> {
+    const key = operation.idempotencyKey;
+
+    if (key === null) {
+      return null;
+    }
+
+    await t.$queryRaw<{ locked: number }[]>(
+      Prisma.sql`
+        SELECT 1 AS locked
+        FROM pg_advisory_xact_lock(
+          hashtextextended(
+            ${`wallet:${key}`}::text,
+            0::bigint
+          )
+        )
+      `,
+    );
+
+    const existing = await t.transaction.findUnique({
+      where: {
+        idempotencyKey: key,
+      },
+    });
+
+    if (existing === null) {
+      return null;
+    }
+
+    if (
+      existing.accountFromId !== operation.accountFromId ||
+      existing.accountToId !== operation.accountToId ||
+      !existing.amount.equals(operation.amount)
+    ) {
+      throw new ConflictException(
+        'Idempotency key has already been used with different params!',
+      );
+    }
+
+    return toTransactionModel(existing);
   }
 
   private async lockAccounts(

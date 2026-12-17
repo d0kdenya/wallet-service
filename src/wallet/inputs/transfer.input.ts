@@ -10,4 +10,7 @@ export class TransferInput {
 
   @Field(() => String)
   amount!: string;
+
+  @Field(() => String, { nullable: true })
+  idempotencyKey?: string | null;
 }
