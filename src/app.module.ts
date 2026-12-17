@@ -7,6 +7,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { UsersModule } from './users/users.module.js';
 import { StatisticsModule } from './statistics/statistics.module.js';
 import { AccountsModule } from './accounts/accounts.module.js';
+import { WalletModule } from './wallet/wallet.module.js';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { AccountsModule } from './accounts/accounts.module.js';
     UsersModule,
     AccountsModule,
     StatisticsModule,
+    WalletModule,
   ],
   providers: [AppResolver],
 })

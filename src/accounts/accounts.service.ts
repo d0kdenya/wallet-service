@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AccountModel } from './models/account.model.js';
-import { TransactionModel } from './models/transaction.model.js';
 import { BalanceService } from './balance.service.js';
 import { Prisma, Transaction } from '../generated/prisma/client.js';
+import { toTransactionModel } from '../common/mappers/transaction.mapper.js';
 
 @Injectable()
 export class AccountsService {
@@ -96,9 +96,7 @@ export class AccountsService {
             currency: account.currency,
             balance: balance.toFixed(2),
             available: available.toFixed(2),
-            transactions: accountTransactions.map((transaction) =>
-              this.toTransactionModel(transaction),
-            ),
+            transactions: accountTransactions.map(toTransactionModel),
           };
         });
       },
@@ -106,17 +104,5 @@ export class AccountsService {
         isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
       },
     );
-  }
-
-  private toTransactionModel(transaction: Transaction): TransactionModel {
-    return {
-      id: transaction.id,
-      accountFromId: transaction.accountFromId,
-      accountToId: transaction.accountToId,
-      amount: transaction.amount.toFixed(2),
-      status: transaction.status,
-      parentId: transaction.parentId,
-      createdAt: transaction.createdAt,
-    };
   }
 }
