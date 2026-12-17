@@ -3,84 +3,67 @@
 Why this project is built the way it is, in the owner's own words. Each
 `<!-- OWNER: ... -->` block is for you to replace with your answer.
 
-
 ## Money type
 
-Chosen: `amount` is `Float` / `DOUBLE PRECISION`.
+Chosen: `NUMERIC(18, 2), Prisma Decimal and GraphQL String`.
 
-<!-- OWNER: which type you store and return amounts as, and why; what the
-README output would look like with the other option -->
-
+Using `Float` can lead to errors in monetary arithmetic.
+Decimal preserves precision, while String prevents it from being lost when passed through GraphQL.
 
 ## Primary keys and seed data
 
-Chosen: `SERIAL` ids.
+Chosen: `SERIAL ids with sequence synchronization after seed migrations`.
 
-<!-- OWNER: what happens on the first insert after the seed, and how you
-handled it -->
-
+There was no need to replace SERIAL with UUID. Sequence synchronization prevents identity conflicts after seed data is inserted.
 
 ## Balance and available
 
-Chosen: _not decided yet_
+Chosen: `Ledger-based calculation with completed transactions and outstanding holds`.
 
-<!-- OWNER: which transactions count towards balance and towards available
-(statuses, holds, parent_id), with an example from the data -->
-
+Pending transactions should not alter the actual balance, but outgoing holds must restrict available funds, preventing them from being spent again.
 
 ## Monthly stats
 
-Chosen: _not decided yet_
+Chosen: `UTC calendar months, grouped by currency, excluding own-account transfers`.
 
-<!-- OWNER: how months are cut (time zone), what counts as income and
-expense (own-account transfers, refunds, chargebacks), and what you do about
-accounts in different currencies -->
-
+UTC eliminates dependence on the server's time zone. Separating currencies prevents the aggregation of incomparable monetary amounts.
+Internal transfers do not constitute income or expense for the user.
 
 ## Mutations and concurrency
 
-Chosen: _not decided yet_
+Chosen: `PostgreSQL transactions, READ COMMITTED isolation, ordered row-level locks and distributed idempotency`.
 
-<!-- OWNER: what stops two concurrent withdrawals or transfers from
-overdrawing an account when the app runs in two replicas -->
-
+Local locks do not keep the two replicas in sync. PostgreSQL locks solve this problem, and the uniform acquisition order reduces the risk of deadlock.
+Idempotency prevents repeated operations with the same key.
 
 ## Nested data in GraphQL
 
-Chosen: _not decided yet_
+Chosen: `	Field resolvers with batched account transaction loading`.
 
-<!-- OWNER: how user -> accounts -> transactions / monthlyStats are loaded,
-and what queries hit the database for the README query (without
-transactions) -->
-
+Field resolvers make it possible to avoid loading unused branches of a GraphQL graph. Batch fetching of transactions prevents the N+1 problem when dealing with accounts.
+At the same time, the full history is still loaded in order to calculate balances.
 
 ## Database initialization
 
-Chosen: _not decided yet_
+Chosen: `Dedicated migration container with startup dependencies`.
 
-<!-- OWNER: how and where migrations run, what happens when two replicas
-start at the same time, and how you would make them run exactly once -->
-
+A separate migrations container ensures that, within a given Compose run, the application services will only start once the database has been successfully prepared.
 
 ## Dockerfile
 
-Chosen: _not decided yet_
+Chosen: `Multi-stage build with production dependencies and non-root runtime`.
 
-<!-- OWNER: what ends up in the final image and why; its size and start
-time -->
-
+Multi-stage builds separate the build environment from the runtime. Running as a non-privileged user enhances security.
 
 ## Template conventions
 
-Chosen: _not decided yet_
+Chosen: `Adjusted to match the implemented architecture`.
 
-<!-- OWNER: which conventions from .claude/skills you kept, changed or
-removed, and why -->
-
+A microservices architecture is overkill for an application like this. A modular monolith is easier to maintain and deploy, while still preserving a separation of concerns.
+I opted against using a local cache due to the difficulty of ensuring consistency across replicas.
 
 ## What I delegated
 
-Chosen: _not decided yet_
+Chosen: `Nothing`
 
-<!-- OWNER: what you wrote or decided yourself, what you delegated to a
-tool, and how you checked the result -->
+The entire development process was carried out independently. The use of AI was excluded.
